@@ -1,0 +1,48 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: gradle ${{ matrix.gradle }} / loom ${{ matrix.loom }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { gradle: "9.2.1",  loom: "1.14-SNAPSHOT" }
+          - { gradle: "current", loom: "1.14-SNAPSHOT" }
+          - { gradle: "9.2.1",  loom: "1.13-SNAPSHOT" }
+          - { gradle: "8.14.3", loom: "1.13-SNAPSHOT" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ matrix.gradle }}
+      - name: Build
+        run: |
+          set +e
+          gradle build --no-daemon --console=plain --stacktrace -Ploom_version=${{ matrix.loom }} 2>&1 | tee build.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            {
+              echo '### BUILD FAILED'
+              echo '```'
+              sed -n '/What went wrong/,/\* Try/p' build.log | head -40
+              grep -E 'error:|warning: \[|cannot find symbol|symbol:|location:' build.log | head -40
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            msg=$( { sed -n '/What went wrong/,/\* Try/p' build.log | head -15; grep -E 'error:' build.log | head -10; } | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=BUILD FAILED::$msg"
+            exit "$code"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PZY-FLOW-gradle${{ matrix.gradle }}-loom${{ matrix.loom }}
+          path: build/libs/pzy-flow-*.jar
